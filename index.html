@@ -123,6 +123,8 @@ h2.page{font-family:var(--f-display);font-weight:400;font-size:22px;color:var(--
 .pill.ok{background:var(--ok-soft);color:var(--ok)}
 .pill.opt{background:var(--promo-soft);color:var(--promo-ink)}
 .pill.none{background:var(--paper-2);color:var(--ink-3)}
+.stock-ic{width:15px;height:15px;color:var(--blue);vertical-align:-2px;margin-left:5px;flex:none}
+.chips .sep{width:1px;background:var(--line);flex:none;margin:2px 2px}
 .promo-ic{width:15px;height:15px;color:var(--promo);vertical-align:-2px;margin-left:5px;flex:none}
 .bad,.step input.bad{outline:2px solid var(--warn)!important;outline-offset:-2px;border-radius:6px}
 details.opt-sec{margin-top:16px;border:1.5px dashed var(--promo);border-radius:12px;padding:4px 10px 10px}
@@ -229,7 +231,7 @@ const CACHE_KEY="despensa-cache-v1";
 
 let S={cfg:{markets:[],categories:DEFAULT_CATS.slice(),market:""},items:{},cart:{manual:{},checked:{},qty:{},price:{}}};
 let stale=false, needsRender=false;
-const ui={tab:"lista",q:"",cat:"",onlyLow:false,optOpen:false};
+const ui={tab:"lista",q:"",cat:"",onlyLow:false,optOpen:false,stockF:""};
 /* mercado escolhido fica em cada aparelho (você e a Alana podem estar em mercados diferentes) */
 const MK={get v(){let v="";try{v=localStorage.getItem("despensa-market")||""}catch(e){}return S.cfg.markets.some(m=>m.id===v)?v:""},
   set v(x){try{localStorage.setItem("despensa-market",x||"")}catch(e){}}};
@@ -273,6 +275,8 @@ function status(it){
 }
 function need(it){const st=status(it);return st.kind==="need"?st.qty:0}
 const stockStep=it=>isMeasure(it)?(it.frac?r3(mbOf(it)/10)||0.001:mbOf(it)):(it.frac?0.1:1);
+const STOCK_IC='<svg class="stock-ic" viewBox="0 0 24 24" role="img" aria-label="Controle de estoque ativo"><title>Controle de estoque ativo</title><path d="M8 3h8v3H8z" fill="currentColor"/><path d="M7 6.5h10l1 2.5v10.5a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V9z" fill="currentColor"/><path d="M8.5 13h7" stroke="var(--card)" stroke-width="2" stroke-linecap="round"/></svg>';
+const hasStockCtl=it=>hasMin(it)||hasDes(it);
 const PROMO_IC='<svg class="promo-ic" viewBox="0 0 24 24" role="img" aria-label="Aproveita promoção"><title>Aproveita promoção</title><path fill="currentColor" d="M2.5 12.6V3.5a1 1 0 0 1 1-1h9.1a1 1 0 0 1 .7.3l8.2 8.2a1 1 0 0 1 0 1.4l-9.1 9.1a1 1 0 0 1-1.4 0L2.8 13.3a1 1 0 0 1-.3-.7z"/><circle cx="7.5" cy="7.5" r="1.8" fill="var(--card)"/></svg>';
 function pillOf(it){const st=status(it),u=esc(it.unit);
   if(st.kind==="need")return{cls:"low",t:`Comprar ${fN(st.qty)} ${u}`};
@@ -497,17 +501,18 @@ function vItens(){
   <div class="toolbar"><input class="inp search" id="q-it" data-act="search" placeholder="Buscar item…" value="${esc(ui.q)}"><button class="btn primary" data-act="new-item">+ Novo item</button></div>`;
   if(!list.length)return h+emptyItems();
   const used=new Set(list.map(i=>i.category));
-  h+=`<div class="chips"><button class="chip" data-act="cat" data-cat="" aria-pressed="${!ui.cat}">Todas</button>${S.cfg.categories.filter(c=>used.has(c.name)).map(c=>`<button class="chip" data-act="cat" data-cat="${esc(c.name)}" aria-pressed="${ui.cat===c.name}"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.name)}</button>`).join("")}</div>`;
+  h+=`<div class="chips"><button class="chip" data-act="stockf" data-v="com" aria-pressed="${ui.stockF==="com"}">${STOCK_IC.replace('class="stock-ic"','class="stock-ic" style="margin:0;color:inherit"')}Com estoque</button><button class="chip" data-act="stockf" data-v="sem" aria-pressed="${ui.stockF==="sem"}">Sem estoque</button><span class="sep"></span><button class="chip" data-act="cat" data-cat="" aria-pressed="${!ui.cat}">Todas</button>${S.cfg.categories.filter(c=>used.has(c.name)).map(c=>`<button class="chip" data-act="cat" data-cat="${esc(c.name)}" aria-pressed="${ui.cat===c.name}"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.name)}</button>`).join("")}</div>`;
   const q=ui.q.trim().toLowerCase();
   if(q)list=list.filter(i=>i.name.toLowerCase().includes(q)||(i.note||"").toLowerCase().includes(q));
   if(ui.cat)list=list.filter(i=>i.category===ui.cat);
+  if(ui.stockF)list=list.filter(i=>ui.stockF==="com"?hasStockCtl(i):!hasStockCtl(i));
   if(!list.length)return h+`<p class="hint">Nada encontrado.</p>`;
-  h+=`<div class="list">`;
+  h+=`<p class="hint num" style="margin:0 0 8px">${list.length} ${list.length===1?"item":"itens"}</p><div class="list">`;
   list.forEach(it=>{
     const p=+it.price||0,pp=+it.prevPrice||0;let diff="";
     if(p&&pp&&p!==pp){const pc=(p-pp)/pp*100;diff=`<span class="${pc>0?"up":"down"}">${pc>0?"▲":"▼"} ${fN(Math.abs(Math.round(pc*10)/10))}%</span>`}
     h+=`<div class="row clickable" data-act="edit" data-id="${esc(it.id)}" role="button" tabindex="0"><div class="r1">
-      <div style="min-width:0;flex:1"><div class="name">${esc(it.name)}</div>
+      <div style="min-width:0;flex:1"><div class="name">${esc(it.name)}${hasStockCtl(it)?STOCK_IC:""}</div>
       <div class="meta"><span class="dot" style="background:${esc(catColor(it.category))}"></span>${esc(it.category||"Sem categoria")} · compra mín. ${fN(it.minBuy)} ${esc(it.unit)}${it.note?` · ${esc(it.note)}`:""}</div></div>
       <div class="price-col num"><b>${p?brl(p):"—"}<small> / ${esc(perLabel(it))}</small></b><small>${pp?`antes ${brl(pp)} `:""}${diff}</small></div></div></div>`;
   });
@@ -703,6 +708,7 @@ document.addEventListener("click",e=>{
     case "finalize":finalizeSheet();break;
     case "only-low":ui.onlyLow=!ui.onlyLow;render();break;
     case "cat":ui.cat=el.dataset.cat;render();break;
+    case "stockf":ui.stockF=ui.stockF===el.dataset.v?"":el.dataset.v;render();break;
     case "check":{const id=rowId(el);cartSet("checked",id,el.checked?true:undefined,0);el.closest(".row").classList.toggle("checked",el.checked);updateChrome();updateTotalsOnly();break}
     case "rm-manual":{const id=rowId(el);["manual","checked","qty","price"].forEach(k=>cartSet(k,id,undefined,0));render();break}
     case "cq":{const id=rowId(el),it=S.items[id];const r=listRows().find(x=>x.it.id===id);if(!r)break;const m=it.minBuy>0?it.minBuy:1;
@@ -762,7 +768,7 @@ document.addEventListener("focusout",e=>{
 });
 
 /* ---------- routing ---------- */
-function route(){const h=(location.hash||"").slice(1);ui.tab=TABS.some(t=>t[0]===h)?h:"lista";ui.q="";ui.cat="";closeSheetSilent();render();window.scrollTo(0,0)}
+function route(){const h=(location.hash||"").slice(1);ui.tab=TABS.some(t=>t[0]===h)?h:"lista";ui.q="";ui.cat="";ui.stockF="";closeSheetSilent();render();window.scrollTo(0,0)}
 function closeSheetSilent(){$("#sheet-root").innerHTML=""}
 window.addEventListener("hashchange",route);
 const h0=(location.hash||"").slice(1);if(TABS.some(t=>t[0]===h0))ui.tab=h0;
