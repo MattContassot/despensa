@@ -24,6 +24,7 @@ img{max-width:100%}
   --red:#c23b2e; --red-soft:#f6dcd6; --blue:#3a68ad; --blue-soft:#dde7f5;
   --orange:#e07b2f; --mint:#cfe8dc; --ok:#2f7d52; --ok-soft:#dcefe2; --warn:#b5481f; --warn-soft:#fbe2d5;
   --gingham:rgba(194,59,46,.42); --gingham-bg:#fff;
+  --promo:#c99a06; --promo-soft:#fbf0c8; --promo-ink:#7a5c00;
   --shadow:0 1px 0 rgba(36,52,94,.06),0 2px 8px rgba(36,52,94,.07);
   --f-display:"Pacifico","Brush Script MT",cursive;
   --f-body:"Nunito",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
@@ -34,6 +35,7 @@ img{max-width:100%}
   --red:#e8705f; --red-soft:#4a2a2a; --blue:#86aee8; --blue-soft:#25344f;
   --orange:#f0a060; --mint:#24413a; --ok:#7fcf9e; --ok-soft:#1f3a2c; --warn:#f29a74; --warn-soft:#46291f;
   --gingham:rgba(232,112,95,.45); --gingham-bg:#2a2230;
+  --promo:#f2c94c; --promo-soft:#3d3520; --promo-ink:#f2d27a;
   --shadow:0 1px 0 rgba(0,0,0,.2),0 2px 8px rgba(0,0,0,.25); color-scheme:dark}}
 :root[data-theme="dark"]{
   --paper:#1b2030; --paper-2:#232a3d; --card:#252c40; --line:#343d55;
@@ -41,6 +43,7 @@ img{max-width:100%}
   --red:#e8705f; --red-soft:#4a2a2a; --blue:#86aee8; --blue-soft:#25344f;
   --orange:#f0a060; --mint:#24413a; --ok:#7fcf9e; --ok-soft:#1f3a2c; --warn:#f29a74; --warn-soft:#46291f;
   --gingham:rgba(232,112,95,.45); --gingham-bg:#2a2230;
+  --promo:#f2c94c; --promo-soft:#3d3520; --promo-ink:#f2d27a;
   --shadow:0 1px 0 rgba(0,0,0,.2),0 2px 8px rgba(0,0,0,.25); color-scheme:dark}
 
 *{box-sizing:border-box}
@@ -118,6 +121,21 @@ h2.page{font-family:var(--f-display);font-weight:400;font-size:22px;color:var(--
 .pill{font-size:12px;font-weight:800;padding:3px 9px;border-radius:999px;white-space:nowrap}
 .pill.low{background:var(--warn-soft);color:var(--warn)}
 .pill.ok{background:var(--ok-soft);color:var(--ok)}
+.pill.opt{background:var(--promo-soft);color:var(--promo-ink)}
+.pill.none{background:var(--paper-2);color:var(--ink-3)}
+.promo-ic{width:15px;height:15px;color:var(--promo);vertical-align:-2px;margin-left:5px;flex:none}
+.bad,.step input.bad{outline:2px solid var(--warn)!important;outline-offset:-2px;border-radius:6px}
+details.opt-sec{margin-top:16px;border:1.5px dashed var(--promo);border-radius:12px;padding:4px 10px 10px}
+details.opt-sec>summary{cursor:pointer;padding:8px 2px;font-weight:800;color:var(--promo-ink);list-style:none;display:flex;align-items:center;gap:8px}
+details.opt-sec>summary::-webkit-details-marker{display:none}
+details.opt-sec>summary::before{content:"▸";transition:transform .15s}
+details.opt-sec[open]>summary::before{transform:rotate(90deg)}
+details.opt-sec>summary small{font-weight:600;color:var(--ink-3)}
+details.opt-sec .list{margin-top:4px}
+.ck{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+.ck input{width:20px;height:20px;margin:2px 0 0;accent-color:var(--red);flex:none}
+.ck b{display:block;font-size:14px}
+.ck small{display:block;font-size:12px;color:var(--ink-3)}
 .up{color:var(--warn)} .down{color:var(--ok)}
 .clickable{cursor:pointer}
 .clickable:hover{border-color:var(--ink-3)}
@@ -211,7 +229,7 @@ const CACHE_KEY="despensa-cache-v1";
 
 let S={cfg:{markets:[],categories:DEFAULT_CATS.slice(),market:""},items:{},cart:{manual:{},checked:{},qty:{},price:{}}};
 let stale=false, needsRender=false;
-const ui={tab:"lista",q:"",cat:"",onlyLow:false};
+const ui={tab:"lista",q:"",cat:"",onlyLow:false,optOpen:false};
 /* mercado escolhido fica em cada aparelho (você e a Alana podem estar em mercados diferentes) */
 const MK={get v(){let v="";try{v=localStorage.getItem("despensa-market")||""}catch(e){}return S.cfg.markets.some(m=>m.id===v)?v:""},
   set v(x){try{localStorage.setItem("despensa-market",x||"")}catch(e){}}};
@@ -237,7 +255,31 @@ const items=()=>Object.values(S.items).sort((a,b)=>coll.compare(a.name,b.name));
 const marketName=id=>(S.cfg.markets.find(m=>m.id===id)||{}).name||"";
 const priceRef=it=>it.priceRef>0?it.priceRef:(it.minBuy>0?it.minBuy:1);
 const perLabel=it=>{const p=priceRef(it);return p===1?it.unit:`${fN(p)} ${it.unit}`};
-function need(it){const s=+it.stock||0,d=+it.desired||0,m=it.minBuy>0?it.minBuy:1;if(s>=d)return 0;return r3(Math.ceil((d-s)/m-1e-9)*m)}
+/* Regras: desejado 0/vazio = sem desejado; mínimo vazio (null) = sem mínimo, 0 é valor válido */
+const MEASURE=new Set(["g","kg","ml","l"]);
+const isMeasure=it=>MEASURE.has(String(it.unit||"").toLowerCase());
+const hasMin=it=>typeof it.minStock==="number"&&isFinite(it.minStock);
+const hasDes=it=>(+it.desired||0)>0;
+const mbOf=it=>it.minBuy>0?it.minBuy:1;
+const upTo=(it,t)=>{const s=+it.stock||0;if(s>=t)return 0;const m=mbOf(it);return r3(Math.ceil((t-s)/m-1e-9)*m)};
+function status(it){
+  const s=+it.stock||0,M=hasMin(it),D=hasDes(it);
+  if(!M&&!D)return{kind:"none",qty:0};
+  if(D&&!M)return s<it.desired?{kind:"need",qty:upTo(it,+it.desired)}:{kind:"ok",qty:0};
+  if(M&&!D){if(s<=it.minStock){const m=mbOf(it);return{kind:"need",qty:r3((Math.floor((it.minStock-s)/m+1e-9)+1)*m)}}return{kind:"ok",qty:0}}
+  if(s<=it.minStock)return{kind:"need",qty:upTo(it,+it.desired)};
+  if(it.promo&&s<it.desired)return{kind:"opt",qty:upTo(it,+it.desired)};
+  return{kind:"ok",qty:0};
+}
+function need(it){const st=status(it);return st.kind==="need"?st.qty:0}
+const stockStep=it=>isMeasure(it)?(it.frac?r3(mbOf(it)/10)||0.001:mbOf(it)):(it.frac?0.1:1);
+const PROMO_IC='<svg class="promo-ic" viewBox="0 0 24 24" role="img" aria-label="Aproveita promoção"><title>Aproveita promoção</title><path fill="currentColor" d="M2.5 12.6V3.5a1 1 0 0 1 1-1h9.1a1 1 0 0 1 .7.3l8.2 8.2a1 1 0 0 1 0 1.4l-9.1 9.1a1 1 0 0 1-1.4 0L2.8 13.3a1 1 0 0 1-.3-.7z"/><circle cx="7.5" cy="7.5" r="1.8" fill="var(--card)"/></svg>';
+function pillOf(it){const st=status(it),u=esc(it.unit);
+  if(st.kind==="need")return{cls:"low",t:`Comprar ${fN(st.qty)} ${u}`};
+  if(st.kind==="opt")return{cls:"opt",t:`Pode comprar ${fN(st.qty)} ${u}`};
+  if(st.kind==="none")return{cls:"none",t:"Sem aviso"};
+  return{cls:"ok",t:"OK"}}
+function goalText(it){const u=esc(it.unit),parts=[];if(hasMin(it))parts.push(`mín. ${fN(it.minStock)}`);if(hasDes(it))parts.push(`quer ${fN(it.desired)}`);return `tem ${fN(it.stock)} ${u}${parts.length?" ("+parts.join(", ")+")":""}`}
 
 /* ---------- storage ---------- */
 const FBC=window.FIREBASE_CONFIG||null;
@@ -318,17 +360,17 @@ window.addEventListener("offline",()=>{softRender()});
 function listRows(){
   const rows=[];
   for(const it of Object.values(S.items)){
-    const auto=need(it)>0, man=!!S.cart.manual[it.id];
-    if(!auto&&!man)continue;
-    const qty=S.cart.qty[it.id]??(auto?need(it):(it.minBuy>0?it.minBuy:1));
+    const st=status(it),auto=st.kind==="need",man=!!S.cart.manual[it.id],opt=st.kind==="opt"&&!man;
+    if(!auto&&!man&&!opt)continue;
+    const qty=S.cart.qty[it.id]??(auto||opt?st.qty:mbOf(it));
     const price=S.cart.price[it.id]??(+it.price||0);
-    rows.push({it,manual:!auto&&man,qty,price,checked:!!S.cart.checked[it.id],aisle:((it.aisles||{})[MK.v]||"").trim()});
+    rows.push({it,manual:!auto&&man,opt,qty,price,checked:!!S.cart.checked[it.id],aisle:((it.aisles||{})[MK.v]||"").trim()});
   }
   rows.sort((a,b)=>{if(!a.aisle!==!b.aisle)return a.aisle?-1:1;return coll.compare(a.aisle,b.aisle)||coll.compare(a.it.name,b.it.name)});
   return rows;
 }
 const lineTotal=r=>(+r.price||0)*(+r.qty||0)/priceRef(r.it);
-function totals(rows){let est=0,cart=0,n=0;rows.forEach(r=>{const t=lineTotal(r);est+=t;if(r.checked){cart+=t;n++}});return{est,cart,n,all:rows.length}}
+function totals(rows){let est=0,cart=0,n=0,all=0;rows.forEach(r=>{const t=lineTotal(r);if(!r.opt||r.checked){est+=t;all++}if(r.checked){cart+=t;n++}});return{est,cart,n,all}}
 
 /* ---------- icons ---------- */
 const IC={
@@ -341,12 +383,12 @@ const TABS=[["lista","Lista"],["estoque","Estoque"],["itens","Itens"],["ajustes"
 
 /* ---------- render ---------- */
 function updateChrome(){
-  const rows=listRows();const pendingCount=rows.filter(r=>!r.checked).length;
+  const rows=listRows();const pendingCount=rows.filter(r=>!r.checked&&!r.opt).length;
   $("#tabs").innerHTML=TABS.map(([k,l])=>`<a href="#${k}" ${ui.tab===k?'aria-current="page"':""}>${IC[k]}<span>${l}</span>${k==="lista"&&pendingCount?`<span class="badge num">${pendingCount}</span>`:""}</a>`).join("");
   const n=Object.keys(S.items).length;
   $("#sub").textContent=n?`${n} ${n===1?"item":"itens"} cadastrados`:"";
   const foot=$("#foot");
-  if(ui.tab==="lista"&&rows.length){
+  if(ui.tab==="lista"&&rows.some(r=>!r.opt||r.checked)){
     const t=totals(rows);
     foot.hidden=false;document.body.classList.add("has-foot");
     foot.innerHTML=`<div class="in"><div class="t"><span>No carrinho · ${t.n} de ${t.all}</span><b class="num" id="t-cart">${brl(t.cart)}</b><span class="num" id="t-est">Estimado ${brl(t.est)}</span></div>
@@ -386,22 +428,29 @@ function vLista(){
     return h+`<div class="empty"><h3>Sua despensa está vazia</h3><p>Cadastre seus itens com estoque atual e desejado. Tudo que ficar abaixo do desejado aparece aqui automaticamente.</p>
     <div class="toolbar" style="justify-content:center;margin:0"><button class="btn primary" data-act="new-item">+ Novo item</button><button class="btn ghost" data-act="examples">Carregar exemplos</button></div></div>`;
   }
-  if(!rows.length){
-    return h+`<div class="empty"><h3>Tudo abastecido</h3><p>Nenhum item está abaixo do estoque desejado. Atualize o estoque antes de ir ao mercado ou adicione um item manualmente.</p>
-    <button class="btn" data-act="goto" data-tab="estoque">Atualizar estoque</button></div>`;
+  const main=rows.filter(r=>!r.opt),opts=rows.filter(r=>r.opt);
+  const optSec=opts.length?`<details class="opt-sec" id="opt-sec" ${ui.optOpen?"open":""}><summary>Se valer a pena <small>· ${opts.length} ${opts.length===1?"item":"itens"} entre o mínimo e o desejado</small></summary><p class="hint" style="margin:0 0 6px">Fora do total estimado. Marque se encontrar um bom preço.</p><div class="list">${opts.map(r=>rowHtml(r,true)).join("")}</div></details>`:"";
+  if(!main.length){
+    return h+`<div class="empty"><h3>Tudo abastecido</h3><p>Nenhum item chegou no estoque mínimo ou ficou abaixo do desejado. Atualize o estoque antes de ir ao mercado ou adicione um item manualmente.</p>
+    <button class="btn" data-act="goto" data-tab="estoque">Atualizar estoque</button></div>`+optSec;
   }
   if(!MK.v&&mk.length)h+=`<p class="hint" style="margin:-4px 0 10px">Escolha o mercado para ordenar a lista pelos corredores e registrar onde você pagou cada preço.</p>`;
   h+=`<div class="list">`;
   let last=null;
-  rows.forEach(r=>{
+  main.forEach(r=>{
     const a=r.aisle||"";
     if(MK.v&&a!==last){h+=`<div class="aisle-h">${a?`Corredor <span class="tag">${esc(a)}</span>`:`<span class="tag none">−</span> sem corredor`}</div>`;last=a}
-    const it=r.it,id=esc(it.id);
-    h+=`<div class="row ${r.manual?"manual":""} ${r.checked?"checked":""}" data-id="${id}">
+    h+=rowHtml(r,!MK.v);
+  });
+  return h+`</div>`+optSec;
+}
+function rowHtml(r,showAisle){
+  const it=r.it,id=esc(it.id),a=r.aisle||"";
+  return `<div class="row ${r.manual?"manual":""} ${r.checked?"checked":""}" data-id="${id}">
       <div class="r1"><input type="checkbox" class="chk" id="chk-${id}" data-act="check" ${r.checked?"checked":""} aria-label="Marcar ${esc(it.name)}">
-        <div style="min-width:0;flex:1"><label for="chk-${id}" class="name" style="display:block;cursor:pointer">${esc(it.name)}</label>
-        <div class="meta"><span class="dot" style="background:${esc(catColor(it.category))}"></span>${esc(it.category||"Sem categoria")}${r.manual?" · adicionado manualmente":` · tem ${fN(it.stock)} de ${fN(it.desired)} ${esc(it.unit)}`}${it.note?` · ${esc(it.note)}`:""}</div></div>
-        ${!MK.v?`<span class="tag ${a?"":"none"}" title="Corredor">${a?esc(a):"−"}</span>`:""}
+        <div style="min-width:0;flex:1"><label for="chk-${id}" class="name" style="display:block;cursor:pointer">${esc(it.name)}${it.promo?PROMO_IC:""}</label>
+        <div class="meta"><span class="dot" style="background:${esc(catColor(it.category))}"></span>${esc(it.category||"Sem categoria")}${r.manual?" · adicionado manualmente":` · ${goalText(it)}`}${it.note?` · ${esc(it.note)}`:""}</div></div>
+        ${showAisle?`<span class="tag ${a?"":"none"}" title="Corredor">${a?esc(a):"−"}</span>`:""}
         ${r.manual?`<button class="x" data-act="rm-manual" aria-label="Tirar da lista">×</button>`:""}
       </div>
       <div class="r2">
@@ -409,8 +458,6 @@ function vLista(){
         <label class="money"><span class="cur">R$</span><input class="num" inputmode="decimal" id="p-${id}" data-act="price" value="${fP(r.price)}" placeholder="0,00" aria-label="Preço"><span class="per">/ ${esc(perLabel(it))}</span></label>
         <span class="total num" id="lt-${id}">${brl(lineTotal(r))}</span>
       </div></div>`;
-  });
-  return h+`</div>`;
 }
 
 function vEstoque(){
@@ -421,20 +468,22 @@ function vEstoque(){
   if(!list.length)return h+emptyItems();
   const q=ui.q.trim().toLowerCase();
   if(q)list=list.filter(i=>i.name.toLowerCase().includes(q)||(i.note||"").toLowerCase().includes(q));
-  if(ui.onlyLow)list=list.filter(i=>need(i)>0);
+  if(ui.onlyLow)list=list.filter(i=>{const k=status(i).kind;return k==="need"||k==="opt"});
   if(!list.length)return h+`<p class="hint">Nada encontrado.</p>`;
   const groups={};list.forEach(i=>{(groups[i.category||"Sem categoria"]||(groups[i.category||"Sem categoria"]=[])).push(i)});
   const order=S.cfg.categories.map(c=>c.name).filter(n=>groups[n]).concat(Object.keys(groups).filter(n=>!S.cfg.categories.some(c=>c.name===n)));
   order.forEach(cat=>{
     h+=`<div class="cat-h"><span class="dot" style="background:${esc(catColor(cat))}"></span>${esc(cat)}</div><div class="list">`;
-    groups[cat].forEach(it=>{const n=need(it),id=esc(it.id);
-      h+=`<div class="row" data-id="${id}"><div class="r1"><div class="name">${esc(it.name)}</div>
-        <span class="pill ${n?"low":"ok"} num">${n?`Comprar ${fN(n)} ${esc(it.unit)}`:"OK"}</span></div>
+    groups[cat].forEach(it=>{const pl=pillOf(it),id=esc(it.id);
+      h+=`<div class="row" data-id="${id}"><div class="r1"><div class="name">${esc(it.name)}${it.promo?PROMO_IC:""}</div>
+        <span class="pill ${pl.cls} num">${pl.t}</span></div>
         <div class="r2"><span class="pair"><span class="lbl">Tenho</span>
         <div class="step"><button data-act="cs" data-d="-1" aria-label="Menos">−</button><input class="num" inputmode="decimal" id="s-${id}" data-act="stock" value="${fI(it.stock)}" aria-label="Estoque atual"><span class="u">${esc(it.unit)}</span><button data-act="cs" data-d="1" aria-label="Mais">+</button></div></span>
+        <span class="pair"><span class="lbl">Mínimo</span>
+        <div class="step"><input class="num" inputmode="decimal" id="m-${id}" data-act="minStock" value="${hasMin(it)?fI(it.minStock):""}" placeholder="—" aria-label="Estoque mínimo" style="width:52px"></div></span>
         <span class="pair"><span class="lbl">Quero</span>
-        <div class="step"><input class="num" inputmode="decimal" id="d-${id}" data-act="desired" value="${fI(it.desired)}" aria-label="Estoque desejado" style="width:56px"><span class="u">${esc(it.unit)}</span></div></span>
-        <span class="meta" style="margin-left:auto">mín. ${fN(it.minBuy)} ${esc(it.unit)}</span></div></div>`});
+        <div class="step"><input class="num" inputmode="decimal" id="d-${id}" data-act="desired" value="${hasDes(it)?fI(it.desired):""}" placeholder="—" aria-label="Estoque desejado" style="width:52px"></div></span>
+        <span class="meta" style="margin-left:auto">compra ${fN(it.minBuy)} ${esc(it.unit)}</span></div></div>`});
     h+=`</div>`;
   });
   return h;
@@ -498,7 +547,7 @@ function confirmSheet(title,text,ok,fn,danger){
 }
 
 function itemSheet(id){
-  const it=id?S.items[id]:{id:"",name:"",category:S.cfg.categories[0]?.name||"",unit:"un",minBuy:1,stock:0,desired:1,price:0,priceRef:0,note:"",aisles:{},history:[]};
+  const it=id?S.items[id]:{id:"",name:"",category:S.cfg.categories[0]?.name||"",unit:"un",minBuy:1,stock:0,desired:0,minStock:null,promo:false,frac:false,price:0,priceRef:0,note:"",aisles:{},history:[]};
   if(!it)return;
   const hist=(it.history||[]).slice().reverse().slice(0,30);
   openSheet(`<h3>${id?"Editar item":"Novo item"}</h3>
@@ -507,12 +556,15 @@ function itemSheet(id){
     <label class="field"><span>Categoria</span><select class="sel" id="f-cat">${S.cfg.categories.map(c=>`<option ${c.name===it.category?"selected":""}>${esc(c.name)}</option>`).join("")}${it.category&&!S.cfg.categories.some(c=>c.name===it.category)?`<option selected>${esc(it.category)}</option>`:""}</select></label>
     <label class="field"><span>Unidade de medida</span><input class="inp" id="f-unit" list="units" value="${esc(it.unit)}" placeholder="un, g, kg, pct…"><datalist id="units">${UNITS.map(u=>`<option value="${u}">`).join("")}</datalist></label>
   </div>
-  <div class="grid3">
+  <div class="grid2">
     <label class="field"><span>Compra mínima</span><input class="inp num" id="f-min" inputmode="decimal" value="${fI(it.minBuy)}"></label>
     <label class="field"><span>Estoque atual</span><input class="inp num" id="f-stock" inputmode="decimal" value="${fI(it.stock)}"></label>
-    <label class="field"><span>Estoque desejado</span><input class="inp num" id="f-desired" inputmode="decimal" value="${fI(it.desired)}"></label>
+    <label class="field"><span>Estoque mínimo</span><input class="inp num" id="f-minstock" inputmode="decimal" value="${hasMin(it)?fI(it.minStock):""}" placeholder="vazio"></label>
+    <label class="field"><span>Estoque desejado</span><input class="inp num" id="f-desired" inputmode="decimal" value="${hasDes(it)?fI(it.desired):""}" placeholder="vazio"></label>
   </div>
-  <p class="hint">Tudo na mesma unidade. Ex.: tomate em g, compra mínima 100, desejado 1000.</p>
+  <p class="hint">Tudo na mesma unidade. Mínimo: entra na lista quando o estoque chega nele (0 = avisar quando acabar). Desejado: até quanto completar.</p>
+  <label class="ck"><input type="checkbox" id="f-promo" ${it.promo?"checked":""}><span><b>Aproveitar promoção</b><small>Com mínimo e desejado preenchidos, aparece como opcional na lista quando o estoque estiver entre os dois.</small></span></label>
+  <label class="ck"><input type="checkbox" id="f-frac" ${it.frac?"checked":""}><span><b>Uso em frações</b><small>Os botões −/+ do estoque andam de 0,1 em 0,1 (ex.: meio pacote). Em g, kg, ml e L, andam um décimo da compra mínima.</small></span></label>
   <div class="grid2">
     <label class="field"><span>Preço atual (R$)</span><input class="inp num" id="f-price" inputmode="decimal" value="${fP(it.price)}" placeholder="0,00"></label>
     <label class="field"><span>Preço se refere a</span><input class="inp num" id="f-pref" inputmode="decimal" value="${it.priceRef>0?fI(it.priceRef):""}" placeholder="= compra mínima"></label>
@@ -527,16 +579,18 @@ function itemSheet(id){
   s=>{
     s.querySelector("#f-save").onclick=()=>{
       const g=x=>s.querySelector(x).value;
-      const name=g("#f-name").trim(),min=num(g("#f-min")),st=num(g("#f-stock")||"0"),de=num(g("#f-desired")||"0"),pr=num(g("#f-price")||"0"),pref=g("#f-pref").trim()?num(g("#f-pref")):0;
+      const name=g("#f-name").trim(),min=num(g("#f-min")),st=num(g("#f-stock")||"0"),de=num(g("#f-desired")||"0"),ms=g("#f-minstock").trim()===""?null:num(g("#f-minstock")),pr=num(g("#f-price")||"0"),pref=g("#f-pref").trim()?num(g("#f-pref")):0;
       const err=m=>{const e=s.querySelector("#f-err");e.textContent=m;e.hidden=false};
       if(!name)return err("Informe o nome do item.");
       if(!(min>0))return err("A compra mínima precisa ser maior que zero.");
       if(!(st>=0)||!(de>=0))return err("Estoque atual e desejado precisam ser números.");
+      if(ms!==null&&!(ms>=0))return err("Estoque mínimo inválido.");
+      if(ms!==null&&de>0&&ms>=de)return err("O mínimo precisa ser menor que o desejado.");
       if(!(pr>=0))return err("Preço inválido.");
       if(!(pref>=0))return err("\"Preço se refere a\" inválido.");
       const aisles={};s.querySelectorAll("[data-aisle]").forEach(i=>{if(i.value.trim())aisles[i.dataset.aisle]=i.value.trim()});
       Object.entries(it.aisles||{}).forEach(([k,v])=>{if(!S.cfg.markets.some(m=>m.id===k))aisles[k]=v});
-      const n={...it,id:it.id||uid(),name,category:g("#f-cat"),unit:g("#f-unit").trim()||"un",minBuy:min,stock:st,desired:de,priceRef:pref,note:g("#f-note").trim(),aisles,history:(it.history||[]).slice()};
+      const n={...it,id:it.id||uid(),name,category:g("#f-cat"),unit:g("#f-unit").trim()||"un",minBuy:min,stock:st,desired:de,minStock:ms===null?null:r3(ms),promo:s.querySelector("#f-promo").checked,frac:s.querySelector("#f-frac").checked,priceRef:pref,note:g("#f-note").trim(),aisles,history:(it.history||[]).slice()};
       const p2=Math.round(pr*100)/100;
       if(p2!==(+it.price||0)){if(id&&it.price)n.prevPrice=it.price;n.price=p2;if(p2>0)n.history.push({p:p2,d:today(),m:""})}
       saveItem(n,0);closeSheet();render();toast(id?"Item salvo":"Item cadastrado");
@@ -653,7 +707,7 @@ document.addEventListener("click",e=>{
     case "rm-manual":{const id=rowId(el);["manual","checked","qty","price"].forEach(k=>cartSet(k,id,undefined,0));render();break}
     case "cq":{const id=rowId(el),it=S.items[id];const r=listRows().find(x=>x.it.id===id);if(!r)break;const m=it.minBuy>0?it.minBuy:1;
       const v=Math.max(0,r3(r.qty+m*(+el.dataset.d)));cartSet("qty",id,v,500);const inp=document.getElementById("q-"+id);if(inp)inp.value=fI(v);updateTotalsOnly();break}
-    case "cs":{const id=rowId(el),it={...S.items[id]};const m=it.minBuy>0?it.minBuy:1;it.stock=Math.max(0,r3((+it.stock||0)+m*(+el.dataset.d)));saveItem(it,600);patchStockRow(id);break}
+    case "cs":{const id=rowId(el),it={...S.items[id]};const m=stockStep(it);it.stock=Math.max(0,r3((+it.stock||0)+m*(+el.dataset.d)));saveItem(it,600);patchStockRow(id);break}
     case "mk-add":{const i=$("#mk-new"),n=i.value.trim();if(!n)return toast("Digite o nome do mercado.");const id="m"+Date.now().toString(36);S.cfg.markets.push({id,name:n});if(!MK.v)MK.v=id;saveCfg();render();break}
     case "mk-del":{const id=el.closest("[data-mid]").dataset.mid;confirmSheet("Excluir mercado?",`"${esc(marketName(id))}" sai da lista. Os corredores informados para ele deixam de aparecer; o histórico de preços continua.`,"Excluir",()=>{S.cfg.markets=S.cfg.markets.filter(m=>m.id!==id);if(MK.v===id)MK.v=S.cfg.markets[0]?.id||"";saveCfg();render()},true);break}
     case "cat-add":{const n=$("#cat-new").value.trim();if(!n)return toast("Digite o nome da categoria.");if(S.cfg.categories.some(c=>c.name.toLowerCase()===n.toLowerCase()))return toast("Essa categoria já existe.");S.cfg.categories.push({name:n,color:$("#cat-new-color").value});saveCfg();render();break}
@@ -664,12 +718,13 @@ document.addEventListener("click",e=>{
     case "signout":signOut();break;
   }
 });
+document.addEventListener("toggle",e=>{if(e.target&&e.target.id==="opt-sec")ui.optOpen=e.target.open},true);
 document.addEventListener("keydown",e=>{if((e.key==="Enter"||e.key===" ")&&e.target.matches('[data-act="edit"]')){e.preventDefault();itemSheet(e.target.dataset.id)}
   if(e.key==="Escape"&&$("#sheet-root").firstChild)closeSheet()});
 function patchStockRow(id){
   const it=S.items[id];const row=document.querySelector(`.row[data-id="${CSS.escape(id)}"]`);if(!row||!it)return;
   const s=row.querySelector('[data-act="stock"]');if(s&&document.activeElement!==s)s.value=fI(it.stock);
-  const n=need(it),p=row.querySelector(".pill");if(p){p.className="pill num "+(n?"low":"ok");p.textContent=n?`Comprar ${fN(n)} ${it.unit}`:"OK"}
+  const pl=pillOf(it),p=row.querySelector(".pill");if(p){p.className="pill num "+pl.cls;p.innerHTML=pl.t}
   updateChrome();
 }
 document.addEventListener("input",e=>{
@@ -678,8 +733,13 @@ document.addEventListener("input",e=>{
   const id=rowId(el);
   if(act==="price"){const v=num(el.value);if(el.value.trim()==="")cartSet("price",id,undefined,800);else if(v>=0)cartSet("price",id,Math.round(v*100)/100,800);updateTotalsOnly()}
   if(act==="qty"){const v=num(el.value);if(v>=0){cartSet("qty",id,r3(v),800);updateTotalsOnly()}}
-  if(act==="stock"||act==="desired"){const v=num(el.value);if(v>=0){const it={...S.items[id]};it[act]=r3(v);saveItem(it,800);
-    const row=el.closest(".row"),n=need(it),p=row.querySelector(".pill");p.className="pill num "+(n?"low":"ok");p.textContent=n?`Comprar ${fN(n)} ${it.unit}`:"OK";updateChrome()}}
+  if(act==="stock"||act==="desired"||act==="minStock"){
+    const raw=el.value.trim(),it={...S.items[id]};let v;
+    if(raw===""){v=act==="minStock"?null:0}else{v=num(raw);if(!(v>=0)){el.classList.add("bad");return}v=r3(v)}
+    it[act]=v;
+    if(hasMin(it)&&hasDes(it)&&it.minStock>=it.desired){el.classList.add("bad");return}
+    el.closest(".row").querySelectorAll(".bad").forEach(x=>x.classList.remove("bad"));
+    saveItem(it,800);patchStockRow(id)}
 });
 document.addEventListener("change",e=>{
   const el=e.target,act=el.dataset&&el.dataset.act;
@@ -695,7 +755,9 @@ document.addEventListener("change",e=>{
 document.addEventListener("focusout",e=>{
   const el=e.target;
   if(el.dataset&&(el.dataset.act==="qty"||el.dataset.act==="price")){const id=rowId(el);const r=listRows().find(x=>x.it.id===id);if(r)el.value=el.dataset.act==="qty"?fI(r.qty):fP(r.price)}
-  if(el.dataset&&(el.dataset.act==="stock"||el.dataset.act==="desired")){const it=S.items[rowId(el)];if(it)el.value=fI(it[el.dataset.act])}
+  if(el.dataset&&(el.dataset.act==="stock"||el.dataset.act==="desired"||el.dataset.act==="minStock")){const it=S.items[rowId(el)];
+    if(it){if(el.classList.contains("bad")){el.classList.remove("bad");toast(el.dataset.act==="stock"?"Valor inválido.":"O mínimo precisa ser menor que o desejado.")}
+      const a=el.dataset.act;el.value=a==="stock"?fI(it.stock):a==="desired"?(hasDes(it)?fI(it.desired):""):(hasMin(it)?fI(it.minStock):"")}}
   setTimeout(()=>{if(needsRender&&!$("#sheet-root").firstChild){const a=document.activeElement;if(!(a&&a.matches("input,select,textarea")))render()}},0);
 });
 

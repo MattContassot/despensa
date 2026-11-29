@@ -1,6 +1,6 @@
 // Service worker da Despensa: deixa o app abrir sem internet.
 // Ao publicar uma versão nova, aumente o número abaixo.
-const VERSION = "despensa-v2";
+const VERSION = "despensa-v3";
 const SHELL = ["./", "index.html", "firebase-config.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png"];
 
 self.addEventListener("install", e => {
