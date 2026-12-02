@@ -134,6 +134,12 @@ details.opt-sec>summary::before{content:"▸";transition:transform .15s}
 details.opt-sec[open]>summary::before{transform:rotate(90deg)}
 details.opt-sec>summary small{font-weight:600;color:var(--ink-3)}
 details.opt-sec .list{margin-top:4px}
+.list>details.opt-sec{margin:4px 0 6px}
+.skipbtn{flex:none;width:38px;height:38px;border-radius:50%;border:1.5px solid var(--line);background:var(--paper-2);color:var(--ink-2);font-size:22px;line-height:1;display:grid;place-items:center;padding:0}
+.skipbtn:active{background:var(--promo-soft)}
+.row.skipped{opacity:.55}
+.btn.tgl{align-self:flex-end;white-space:nowrap}
+.toast-undo{border:0;background:transparent;color:var(--promo);font-weight:800;text-decoration:underline;padding:0 0 0 8px;font-size:14px}
 .ck{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
 .ck input{width:20px;height:20px;margin:2px 0 0;accent-color:var(--red);flex:none}
 .ck b{display:block;font-size:14px}
@@ -229,10 +235,15 @@ const DEFAULT_CATS=[
 const UNITS=["un","g","kg","ml","L","pct","cx","dz","lata","garrafa","bandeja","maço","rolo"];
 const CACHE_KEY="despensa-cache-v1";
 
-let S={cfg:{markets:[],categories:DEFAULT_CATS.slice(),market:""},items:{},cart:{manual:{},checked:{},qty:{},price:{}}};
+let S={cfg:{markets:[],categories:DEFAULT_CATS.slice(),market:""},items:{},cart:{manual:{},checked:{},qty:{},price:{},skip:{}}};
 let stale=false, needsRender=false;
-const ui={tab:"lista",q:"",cat:"",onlyLow:false,optOpen:false,stockF:""};
+const ui={tab:"lista",q:"",cat:"",onlyLow:false,optOpen:{},stockF:"",showSkipped:false};
 /* mercado escolhido fica em cada aparelho (você e a Alana podem estar em mercados diferentes) */
+const lsGet=(k,d)=>{try{const v=localStorage.getItem(k);return v===null?d:v}catch(e){return d}};
+const lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+/* per-device preferences: both start ON */
+const HC={get v(){return lsGet("despensa-hide","1")!=="0"},set v(x){lsSet("despensa-hide",x?"1":"0")}};
+const WL={get v(){return lsGet("despensa-wake","1")!=="0"},set v(x){lsSet("despensa-wake",x?"1":"0")}};
 const MK={get v(){let v="";try{v=localStorage.getItem("despensa-market")||""}catch(e){}return S.cfg.markets.some(m=>m.id===v)?v:""},
   set v(x){try{localStorage.setItem("despensa-market",x||"")}catch(e){}}};
 
@@ -305,7 +316,7 @@ const busy=pre=>Object.keys(pend).some(k=>k.startsWith(pre));
 const ref=path=>FS.doc(CASA+path);
 const saveItem=(it,delay)=>{S.items[it.id]=it;const d=clean(it);queue("items/"+it.id,()=>ref("items/"+it.id).set(d),delay)};
 const delItemDoc=id=>queue("items/"+id,()=>ref("items/"+id).delete(),0);
-const delItem=id=>{delete S.items[id];["manual","checked","qty","price"].forEach(k=>cartSet(k,id,undefined));delItemDoc(id)};
+const delItem=id=>{delete S.items[id];["manual","checked","qty","price","skip"].forEach(k=>cartSet(k,id,undefined));delItemDoc(id)};
 const saveCfg=()=>{const d=clean(S.cfg);queue("cfg/main",()=>ref("cfg/main").set(d),300)};
 /* cart: one field at a time, so two phones marking items don't overwrite each other */
 function cartSet(kind,id,val,delay){
@@ -314,7 +325,7 @@ function cartSet(kind,id,val,delay){
 }
 function cartReplace(){const d=clean(S.cart);Object.keys(pend).forEach(k=>{if(k.startsWith("cart:")){clearTimeout(pend[k].t);delete pend[k]}});queue("cart:all",()=>ref("cart/main").set(d),0)}
 
-function normCart(c){c=c||{};return{manual:{...(c.manual||{})},checked:{...(c.checked||{})},qty:{...(c.qty||{})},price:{...(c.price||{})}}}
+function normCart(c){c=c||{};return{manual:{...(c.manual||{})},checked:{...(c.checked||{})},qty:{...(c.qty||{})},price:{...(c.price||{})},skip:{...(c.skip||{})}}}
 function normCfg(c){c=c||{};return{markets:Array.isArray(c.markets)?c.markets.map(m=>({...m})):[],categories:Array.isArray(c.categories)&&c.categories.length?c.categories.map(x=>({...x})):DEFAULT_CATS.slice(),market:c.market||""}}
 
 function initDB(){
@@ -368,7 +379,7 @@ function listRows(){
     if(!auto&&!man&&!opt)continue;
     const qty=S.cart.qty[it.id]??(auto||opt?st.qty:mbOf(it));
     const price=S.cart.price[it.id]??(+it.price||0);
-    rows.push({it,manual:!auto&&man,opt,qty,price,checked:!!S.cart.checked[it.id],aisle:((it.aisles||{})[MK.v]||"").trim()});
+    rows.push({it,manual:!auto&&man,opt,skipped:opt&&!!S.cart.skip[it.id],qty,price,checked:!!S.cart.checked[it.id],aisle:((it.aisles||{})[MK.v]||"").trim()});
   }
   rows.sort((a,b)=>{if(!a.aisle!==!b.aisle)return a.aisle?-1:1;return coll.compare(a.aisle,b.aisle)||coll.compare(a.it.name,b.it.name)});
   return rows;
@@ -409,7 +420,7 @@ function render(){
     m.innerHTML=vLogin();return}
   nav.hidden=false;
   m.innerHTML=banner+({lista:vLista,estoque:vEstoque,itens:vItens,ajustes:vAjustes}[ui.tab]||vLista)();
-  updateChrome();
+  updateChrome();wakeSync();
 }
 
 function vLogin(){
@@ -417,45 +428,68 @@ function vLogin(){
   if(ui.auth==="denied")return `<div class="empty" style="margin-top:30px"><h3>Sem acesso</h3><p>O e-mail <b>${esc(USER&&USER.email)}</b> não tem permissão para ver esta despensa. Peça para incluir este e-mail nas regras do Firebase ou entre com outra conta.</p><button class="btn primary" data-act="signout">Entrar com outra conta</button></div>`;
   return `<div class="empty" style="margin-top:30px"><h3>Bem-vindo à Despensa</h3><p>Entre com sua conta Google para ver e sincronizar a despensa da casa.</p><button class="btn primary" data-act="signin">Entrar com Google</button></div>`;
 }
+function optBlock(opts,sk,key,label){
+  const n=opts.length;
+  return `<details class="opt-sec" data-k="${esc(key)}" ${ui.optOpen[key]?"open":""}><summary>Se valer a pena <small>· ${label||(n?n:"dispensados")}</small></summary><p class="hint" style="margin:0 0 6px">Fora do total estimado. Marque se encontrar um bom preço. Toque no × para dispensar até finalizar a compra.</p><div class="list">${opts.concat(sk).map(r=>rowHtml(r,!MK.v)).join("")}</div></details>`;
+}
+function listBody(rows){
+  const hide=HC.v,vis=r=>!(hide&&r.checked&&!r.skipped);
+  const groups=[];
+  if(MK.v){rows.forEach(r=>{const a=r.aisle||"";let g=groups[groups.length-1];if(!g||g.a!==a){g={a,rows:[]};groups.push(g)}g.rows.push(r)})}
+  else groups.push({a:null,rows});
+  let h="";
+  groups.forEach(g=>{
+    const mains=g.rows.filter(r=>!r.opt&&vis(r)),opts=g.rows.filter(r=>r.opt&&!r.skipped&&vis(r)),sk=ui.showSkipped?g.rows.filter(r=>r.skipped):[];
+    if(MK.v){
+      if(!mains.length&&!opts.length&&!sk.length)return;
+      const a=g.a;
+      h+=`<div class="aisle-h">${a?`Corredor <span class="tag">${esc(a)}</span>`:`<span class="tag none">−</span> sem corredor`}</div>`;
+      if(opts.length||sk.length)h+=optBlock(opts,sk,"a:"+a);
+    }
+    mains.forEach(r=>{h+=rowHtml(r,!MK.v)});
+  });
+  if(!MK.v){const g=groups[0],opts=g.rows.filter(r=>r.opt&&!r.skipped&&vis(r)),sk=ui.showSkipped?g.rows.filter(r=>r.skipped):[];
+    h=`<div class="list">${h}</div>`;
+    if(opts.length||sk.length)h+=`<div style="margin-top:16px">${optBlock(opts,sk,"__end",opts.length?`${opts.length} ${opts.length===1?"item":"itens"} entre o mínimo e o desejado`:"")}</div>`;
+  }else if(h)h=`<div class="list">${h}</div>`;
+  return h;
+}
 function vLista(){
   const rows=listRows();
   const mk=S.cfg.markets;
+  const nChecked=rows.filter(r=>r.checked&&!r.skipped).length;
   let h=`<h2 class="page">Lista de compras</h2>
   <div class="toolbar">
     <label class="field" style="flex:1 1 200px"><span>Estou no mercado</span>
       <select class="sel" id="sel-market" data-act="market">${mk.length?"":`<option value="">Cadastre mercados em Ajustes</option>`}
       ${mk.length?`<option value="" ${MK.v?"":"selected"}>Escolha o mercado…</option>`:""}
       ${mk.map(x=>`<option value="${esc(x.id)}" ${x.id===MK.v?"selected":""}>${esc(x.name)}</option>`).join("")}</select></label>
+    ${rows.length?`<button class="btn tgl" data-act="toggle-hide" aria-pressed="${HC.v}">${HC.v?`Mostrar marcados${nChecked?` (${nChecked})`:""}`:"Ocultar marcados"}</button>`:""}
     <button class="btn" data-act="add-manual" style="align-self:flex-end">+ Adicionar item</button>
   </div>`;
   if(!Object.keys(S.items).length){
     return h+`<div class="empty"><h3>Sua despensa está vazia</h3><p>Cadastre seus itens com estoque atual e desejado. Tudo que ficar abaixo do desejado aparece aqui automaticamente.</p>
     <div class="toolbar" style="justify-content:center;margin:0"><button class="btn primary" data-act="new-item">+ Novo item</button><button class="btn ghost" data-act="examples">Carregar exemplos</button></div></div>`;
   }
-  const main=rows.filter(r=>!r.opt),opts=rows.filter(r=>r.opt);
-  const optSec=opts.length?`<details class="opt-sec" id="opt-sec" ${ui.optOpen?"open":""}><summary>Se valer a pena <small>· ${opts.length} ${opts.length===1?"item":"itens"} entre o mínimo e o desejado</small></summary><p class="hint" style="margin:0 0 6px">Fora do total estimado. Marque se encontrar um bom preço.</p><div class="list">${opts.map(r=>rowHtml(r,true)).join("")}</div></details>`:"";
-  if(!main.length){
+  const body=listBody(rows),mainAll=rows.filter(r=>!r.opt);
+  const nSk=rows.filter(r=>r.skipped).length;
+  const skLink=nSk?`<div style="text-align:center;margin-top:14px"><button class="btn ghost" data-act="show-skipped">${ui.showSkipped?"Esconder dispensados":`Ver dispensados (${nSk})`}</button></div>`:"";
+  if(!mainAll.length){
     return h+`<div class="empty"><h3>Tudo abastecido</h3><p>Nenhum item chegou no estoque mínimo ou ficou abaixo do desejado. Atualize o estoque antes de ir ao mercado ou adicione um item manualmente.</p>
-    <button class="btn" data-act="goto" data-tab="estoque">Atualizar estoque</button></div>`+optSec;
+    <button class="btn" data-act="goto" data-tab="estoque">Atualizar estoque</button></div>`+body+skLink;
   }
   if(!MK.v&&mk.length)h+=`<p class="hint" style="margin:-4px 0 10px">Escolha o mercado para ordenar a lista pelos corredores e registrar onde você pagou cada preço.</p>`;
-  h+=`<div class="list">`;
-  let last=null;
-  main.forEach(r=>{
-    const a=r.aisle||"";
-    if(MK.v&&a!==last){h+=`<div class="aisle-h">${a?`Corredor <span class="tag">${esc(a)}</span>`:`<span class="tag none">−</span> sem corredor`}</div>`;last=a}
-    h+=rowHtml(r,!MK.v);
-  });
-  return h+`</div>`+optSec;
+  if(!body)h+=`<div class="empty"><h3>Tudo no carrinho</h3><p>Os itens marcados estão ocultos. Toque em "Mostrar marcados" para vê-los ou finalize a compra.</p></div>`;
+  return h+body+skLink;
 }
 function rowHtml(r,showAisle){
   const it=r.it,id=esc(it.id),a=r.aisle||"";
-  return `<div class="row ${r.manual?"manual":""} ${r.checked?"checked":""}" data-id="${id}">
+  return `<div class="row ${r.manual?"manual":""} ${r.checked?"checked":""} ${r.skipped?"skipped":""}" data-id="${id}">
       <div class="r1"><input type="checkbox" class="chk" id="chk-${id}" data-act="check" ${r.checked?"checked":""} aria-label="Marcar ${esc(it.name)}">
         <div style="min-width:0;flex:1"><label for="chk-${id}" class="name" style="display:block;cursor:pointer">${esc(it.name)}${it.promo?PROMO_IC:""}</label>
         <div class="meta"><span class="dot" style="background:${esc(catColor(it.category))}"></span>${esc(it.category||"Sem categoria")}${r.manual?" · adicionado manualmente":` · ${goalText(it)}`}${it.note?` · ${esc(it.note)}`:""}</div></div>
         ${showAisle?`<span class="tag ${a?"":"none"}" title="Corredor">${a?esc(a):"−"}</span>`:""}
-        ${r.manual?`<button class="x" data-act="rm-manual" aria-label="Tirar da lista">×</button>`:""}
+        ${r.manual?`<button class="x" data-act="rm-manual" aria-label="Tirar da lista">×</button>`:""}${r.skipped?`<button class="skipbtn" data-act="unskip" aria-label="Trazer de volta ${esc(it.name)}" title="Trazer de volta">↺</button>`:r.opt?`<button class="skipbtn" data-act="skip" aria-label="Dispensar ${esc(it.name)} até finalizar a compra" title="Dispensar">×</button>`:""}
       </div>
       <div class="r2">
         <div class="step"><button data-act="cq" data-d="-1" aria-label="Menos">−</button><input class="num" inputmode="decimal" id="q-${id}" data-act="qty" value="${fI(r.qty)}" aria-label="Quantidade"><span class="u">${esc(it.unit)}</span><button data-act="cq" data-d="1" aria-label="Mais">+</button></div>
@@ -524,6 +558,9 @@ function vAjustes(){
   const acct=HAS_FB?`<section class="set-sec"><h3>Conta</h3><p class="hint" style="font-size:14px">Conectado como <b>${esc(USER&&USER.email)}</b>. Tudo sincroniza com quem tiver acesso à despensa.</p><div><button class="btn ghost" data-act="signout">Sair</button></div></section>`
     :`<section class="set-sec"><h3>Modo local</h3><p class="hint" style="font-size:14px">O Firebase ainda não foi configurado, então os dados ficam só neste aparelho. Depois que ele for configurado, use Exportar aqui e Importar já conectado para levar o que você cadastrou.</p></section>`;
   return `<h2 class="page">Ajustes</h2>${acct}
+  <section class="set-sec"><h3>Tela</h3>
+    <label class="ck"><input type="checkbox" id="set-wake" data-act="wake" ${WL.v?"checked":""}><span><b>Manter a tela ligada</b><small>Nas abas Lista e Estoque, com o app aberto na frente. Só vale para este aparelho.${"wakeLock" in navigator?"":" Este navegador não oferece esse recurso."}</small></span></label>
+  </section>
   <section class="set-sec"><h3>Mercados</h3>
     ${mk.length?mk.map(m=>`<div class="set-row" data-mid="${esc(m.id)}"><input class="inp" id="mk-${esc(m.id)}" data-act="mk-name" value="${esc(m.name)}" aria-label="Nome do mercado"><button class="btn danger" data-act="mk-del">Excluir</button></div>`).join(""):`<p class="hint">Nenhum mercado ainda. Cadastre os mercados onde você compra para registrar corredores e preços.</p>`}
     <div class="set-row"><input class="inp" id="mk-new" placeholder="Ex.: Assaí Sorocaba"><button class="btn" data-act="mk-add">Adicionar</button></div>
@@ -637,7 +674,7 @@ function finalize(){
     saveItem(it,0);
     ["manual","checked"].forEach(k=>delete S.cart[k][it.id]);
   });
-  S.cart.qty={};S.cart.price={};S.cart.checked={};
+  S.cart.qty={};S.cart.price={};S.cart.checked={};S.cart.skip={};
   cartReplace();render();toast(`Compra finalizada: ${bought.length} ${bought.length===1?"item":"itens"} · ${brl(tot)}`);
 }
 
@@ -684,7 +721,8 @@ function doImport(file){
 
 /* ---------- toast ---------- */
 let toastT;
-function toast(m){const r=$("#toast-root");r.innerHTML=`<div class="toast" role="status">${esc(m)}</div>`;clearTimeout(toastT);toastT=setTimeout(()=>r.innerHTML="",2600)}
+let toastUndo=null;
+function toast(m,undo){const r=$("#toast-root");toastUndo=undo||null;r.innerHTML=`<div class="toast" role="status">${esc(m)}${undo?`<button class="toast-undo" data-act="toast-undo">Desfazer</button>`:""}</div>`;clearTimeout(toastT);toastT=setTimeout(()=>{r.innerHTML="";toastUndo=null},undo?5000:2600)}
 
 /* ---------- events ---------- */
 const rowId=el=>el.closest("[data-id]")?.dataset.id;
@@ -709,7 +747,14 @@ document.addEventListener("click",e=>{
     case "only-low":ui.onlyLow=!ui.onlyLow;render();break;
     case "cat":ui.cat=el.dataset.cat;render();break;
     case "stockf":ui.stockF=ui.stockF===el.dataset.v?"":el.dataset.v;render();break;
-    case "check":{const id=rowId(el);cartSet("checked",id,el.checked?true:undefined,0);el.closest(".row").classList.toggle("checked",el.checked);updateChrome();updateTotalsOnly();break}
+    case "check":{const id=rowId(el),on=el.checked;cartSet("checked",id,on?true:undefined,0);
+      if(on&&HC.v){render();toast("Item marcado",()=>{cartSet("checked",id,undefined,0);render()})}
+      else{el.closest(".row").classList.toggle("checked",on);updateChrome();updateTotalsOnly()}break}
+    case "skip":{const id=rowId(el);cartSet("skip",id,true,0);cartSet("checked",id,undefined,0);render();toast("Item dispensado até finalizar a compra",()=>{cartSet("skip",id,undefined,0);render()});break}
+    case "unskip":{cartSet("skip",rowId(el),undefined,0);render();break}
+    case "toggle-hide":HC.v=!HC.v;render();break;
+    case "show-skipped":ui.showSkipped=!ui.showSkipped;render();break;
+    case "toast-undo":{const f=toastUndo;toastUndo=null;$("#toast-root").innerHTML="";f&&f();break}
     case "rm-manual":{const id=rowId(el);["manual","checked","qty","price"].forEach(k=>cartSet(k,id,undefined,0));render();break}
     case "cq":{const id=rowId(el),it=S.items[id];const r=listRows().find(x=>x.it.id===id);if(!r)break;const m=it.minBuy>0?it.minBuy:1;
       const v=Math.max(0,r3(r.qty+m*(+el.dataset.d)));cartSet("qty",id,v,500);const inp=document.getElementById("q-"+id);if(inp)inp.value=fI(v);updateTotalsOnly();break}
@@ -724,7 +769,7 @@ document.addEventListener("click",e=>{
     case "signout":signOut();break;
   }
 });
-document.addEventListener("toggle",e=>{if(e.target&&e.target.id==="opt-sec")ui.optOpen=e.target.open},true);
+document.addEventListener("toggle",e=>{const t=e.target;if(t&&t.classList&&t.classList.contains("opt-sec")&&t.dataset.k!==undefined)ui.optOpen[t.dataset.k]=t.open},true);
 document.addEventListener("keydown",e=>{if((e.key==="Enter"||e.key===" ")&&e.target.matches('[data-act="edit"]')){e.preventDefault();itemSheet(e.target.dataset.id)}
   if(e.key==="Escape"&&$("#sheet-root").firstChild)closeSheet()});
 function patchStockRow(id){
@@ -752,6 +797,7 @@ document.addEventListener("change",e=>{
   if(el.id==="imp-file"){if(el.files[0])doImport(el.files[0]);el.value="";return}
   if(!act)return;
   if(act==="market"){MK.v=el.value;render();return}
+  if(act==="wake"){WL.v=el.checked;wlWarned=false;wakeSync();return}
   if(act==="mk-name"){const id=el.closest("[data-mid]").dataset.mid,m=S.cfg.markets.find(x=>x.id===id);if(m&&el.value.trim()){m.name=el.value.trim();saveCfg()}return}
   if(act==="cat-name"){const i=+el.closest("[data-ci]").dataset.ci,c=S.cfg.categories[i],n=el.value.trim();if(!n||n===c.name)return;
     if(S.cfg.categories.some((x,j)=>j!==i&&x.name.toLowerCase()===n.toLowerCase())){el.value=c.name;return toast("Essa categoria já existe.")}
@@ -766,6 +812,22 @@ document.addEventListener("focusout",e=>{
       const a=el.dataset.act;el.value=a==="stock"?fI(it.stock):a==="desired"?(hasDes(it)?fI(it.desired):""):(hasMin(it)?fI(it.minStock):"")}}
   setTimeout(()=>{if(needsRender&&!$("#sheet-root").firstChild){const a=document.activeElement;if(!(a&&a.matches("input,select,textarea")))render()}},0);
 });
+
+/* ---------- screen wake lock (Lista e Estoque, app em primeiro plano) ---------- */
+let wlSent=null,wlBusy=false,wlWarned=false;
+async function wakeSync(){
+  if(wlBusy)return;wlBusy=true;
+  try{
+    const want=WL.v&&document.visibilityState==="visible"&&(ui.tab==="lista"||ui.tab==="estoque")&&ui.auth!=="out"&&ui.auth!=="denied";
+    if(!want){if(wlSent){const x=wlSent;wlSent=null;try{await x.release()}catch(e){}}return}
+    if(wlSent&&!wlSent.released)return;
+    if(!("wakeLock" in navigator)){if(!wlWarned){wlWarned=true;toast("Este navegador não consegue manter a tela ligada.")}return}
+    try{wlSent=await navigator.wakeLock.request("screen");wlSent.addEventListener("release",()=>{wlSent=null})}
+    catch(e){wlSent=null;if(!wlWarned){wlWarned=true;toast("Não consegui manter a tela ligada. O modo de economia de bateria pode estar impedindo.")}}
+  }finally{wlBusy=false}
+}
+document.addEventListener("visibilitychange",wakeSync);
+window.addEventListener("pageshow",wakeSync);
 
 /* ---------- routing ---------- */
 function route(){const h=(location.hash||"").slice(1);ui.tab=TABS.some(t=>t[0]===h)?h:"lista";ui.q="";ui.cat="";ui.stockF="";closeSheetSilent();render();window.scrollTo(0,0)}
