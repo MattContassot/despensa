@@ -535,7 +535,7 @@ function vItens(){
   <div class="toolbar"><input class="inp search" id="q-it" data-act="search" placeholder="Buscar item…" value="${esc(ui.q)}"><button class="btn primary" data-act="new-item">+ Novo item</button></div>`;
   if(!list.length)return h+emptyItems();
   const used=new Set(list.map(i=>i.category));
-  h+=`<div class="chips"><button class="chip" data-act="stockf" data-v="com" aria-pressed="${ui.stockF==="com"}">${STOCK_IC.replace('class="stock-ic"','class="stock-ic" style="margin:0;color:inherit"')}Com estoque</button><button class="chip" data-act="stockf" data-v="sem" aria-pressed="${ui.stockF==="sem"}">Sem estoque</button><span class="sep"></span><button class="chip" data-act="cat" data-cat="" aria-pressed="${!ui.cat}">Todas</button>${S.cfg.categories.filter(c=>used.has(c.name)).map(c=>`<button class="chip" data-act="cat" data-cat="${esc(c.name)}" aria-pressed="${ui.cat===c.name}"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.name)}</button>`).join("")}</div>`;
+  h+=`<div class="chips"><button class="chip" data-act="stockf" data-v="com" aria-pressed="${ui.stockF==="com"}">${STOCK_IC.replace('class="stock-ic"','class="stock-ic" style="margin:0;color:inherit"')}Com estoque</button><button class="chip" data-act="stockf" data-v="sem" aria-pressed="${ui.stockF==="sem"}">Sem estoque</button></div><div class="chips"><button class="chip" data-act="cat" data-cat="" aria-pressed="${!ui.cat}">Todas</button>${S.cfg.categories.filter(c=>used.has(c.name)).map(c=>`<button class="chip" data-act="cat" data-cat="${esc(c.name)}" aria-pressed="${ui.cat===c.name}"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.name)}</button>`).join("")}</div>`;
   const q=ui.q.trim().toLowerCase();
   if(q)list=list.filter(i=>i.name.toLowerCase().includes(q)||(i.note||"").toLowerCase().includes(q));
   if(ui.cat)list=list.filter(i=>i.category===ui.cat);
@@ -675,7 +675,7 @@ function finalize(){
     ["manual","checked"].forEach(k=>delete S.cart[k][it.id]);
   });
   S.cart.qty={};S.cart.price={};S.cart.checked={};S.cart.skip={};
-  cartReplace();render();toast(`Compra finalizada: ${bought.length} ${bought.length===1?"item":"itens"} · ${brl(tot)}`);
+  MK.v="";cartReplace();render();toast(`Compra finalizada: ${bought.length} ${bought.length===1?"item":"itens"} · ${brl(tot)}`);
 }
 
 /* ---------- examples ---------- */
